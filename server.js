@@ -1,0 +1,64 @@
+
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const fs = require('fs');
+const path = require('path');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 1e5 });
+const PORT = process.env.PORT || 3000;
+const DB = path.join(__dirname, 'data.json');
+let db = { friends: {} };
+try { if (fs.existsSync(DB)) db = JSON.parse(fs.readFileSync(DB, 'utf8')); } catch {}
+function save(){ fs.writeFileSync(DB, JSON.stringify(db, null, 2)); }
+const rooms = new Map(), profiles = new Map(), socketRoom = new Map();
+const clean = v => String(v || '').trim().slice(0, 10);
+function roomList(){ return [...rooms.values()].filter(r=>r.visibility==='public').map(r=>({id:r.id,name:r.name,count:r.members.size})); }
+function emitRooms(){ io.emit('room:list', roomList()); }
+function friendsFor(nick){
+  const list = db.friends[nick] || [];
+  return list.map(n=>({nick:n,online:[...profiles.values()].some(p=>p.nick===n)}));
+}
+function sendFriendList(nick){ const s=[...profiles.entries()].find(([,p])=>p.nick===nick); if(s)io.to(s[0]).emit('friends:list',friendsFor(nick)); }
+function leave(socket){
+  const id=socketRoom.get(socket.id); if(!id)return;
+  const r=rooms.get(id); if(r){r.members.delete(socket.id);socket.leave(id);if(!r.members.size)rooms.delete(id);else broadcastPlayers(r);}
+  socketRoom.delete(socket.id);emitRooms();
+}
+function broadcastPlayers(r){
+  const players={};for(const sid of r.members){const p=profiles.get(sid);if(p)players[sid]={...p};}
+  io.to(r.id).emit('players:update',players);
+}
+function enter(socket,r){
+  if(r.members.size>=20)return socket.emit('room:error',{message:'이 방은 가득 찼어요'});
+  leave(socket);r.members.add(socket.id);socket.join(r.id);socketRoom.set(socket.id,r.id);
+  const players={};for(const sid of r.members){const p=profiles.get(sid);if(p)players[sid]={...p};}
+  socket.emit('room:state',{room:{id:r.id,name:r.name,visibility:r.visibility},players});
+  broadcastPlayers(r);emitRooms();
+}
+app.use(express.static(__dirname));
+app.get('/health',(_,res)=>res.json({ok:true,service:'My Michael World online'}));
+io.on('connection',socket=>{
+  socket.on('profile:set',d=>{const nick=clean(d&&d.nick)||'손님';profiles.set(socket.id,{nick,x:innerWidthSafe(),y:400,moving:false,facing:1});socket.data.nick=nick;sendFriendList(nick)});
+  socket.on('rooms:list',()=>socket.emit('room:list',roomList()));
+  socket.on('room:create',d=>{
+    const visibility=d&&d.visibility==='private'?'private':'public',pin=String(d&&d.pin||'');
+    if(visibility==='private'&&!/^\d{4,6}$/.test(pin))return socket.emit('room:error',{message:'PIN 형식이 올바르지 않아요'});
+    const id='r_'+Math.random().toString(36).slice(2,10);
+    const r={id,name:visibility==='public'?'공개 서버 '+id.slice(-4):'PIN 서버',visibility,pin:visibility==='private'?pin:null,members:new Set()};
+    rooms.set(id,r);enter(socket,r);
+  });
+  socket.on('room:join',d=>{const r=rooms.get(String(d&&d.roomId));if(!r||r.visibility!=='public')return socket.emit('room:error',{message:'서버를 찾을 수 없어요'});enter(socket,r)});
+  socket.on('room:join-pin',d=>{const pin=String(d&&d.pin||'');const r=[...rooms.values()].find(x=>x.visibility==='private'&&x.pin===pin);if(!r)return socket.emit('room:error',{message:'해당 PIN의 방이 없어요'});enter(socket,r)});
+  socket.on('player:move',d=>{const p=profiles.get(socket.id);if(!p||!socketRoom.has(socket.id))return;const x=Number(d.x),y=Number(d.y);if(!Number.isFinite(x)||!Number.isFinite(y))return;p.x=Math.max(0,Math.min(10000,x));p.y=Math.max(0,Math.min(10000,y));p.moving=!!d.moving;p.facing=d.facing===-1?-1:1;p.ph=Number(d.ph)||0;p.animTime=Number(d.animTime)||0;const r=rooms.get(socketRoom.get(socket.id));if(r)broadcastPlayers(r)});
+  socket.on('friend:add',d=>{const nick=clean(d&&d.nick),me=socket.data.nick;if(!nick||nick===me)return socket.emit('friend:result',{ok:false,error:'다른 닉네임을 입력해 주세요'});if(!db.friends[me])db.friends[me]=[];if(!db.friends[me].includes(nick))db.friends[me].push(nick);if(!db.friends[nick])db.friends[nick]=[];if(!db.friends[nick].includes(me))db.friends[nick].push(me);save();socket.emit('friend:result',{ok:true});sendFriendList(me);sendFriendList(nick)});
+  socket.on('friends:get',()=>socket.emit('friends:list',friendsFor(socket.data.nick)));
+  socket.on('friend:invite',d=>{const target=clean(d&&d.nick),rid=socketRoom.get(socket.id);if(!rid)return;const targetEntry=[...profiles.entries()].find(([,p])=>p.nick===target);if(!targetEntry)return socket.emit('invite:sent',{ok:false,error:'친구가 온라인이 아니에요'});io.to(targetEntry[0]).emit('invite:received',{from:socket.data.nick,roomId:rid});socket.emit('invite:sent',{ok:true})});
+  socket.on('friends:invite-room',()=>{const rid=socketRoom.get(socket.id);if(!rid)return;let count=0;for(const n of (db.friends[socket.data.nick]||[])){const entry=[...profiles.entries()].find(([,p])=>p.nick===n);if(entry){io.to(entry[0]).emit('invite:received',{from:socket.data.nick,roomId:rid});count++}}socket.emit('invite:sent',{ok:count>0,error:'온라인 친구가 없어요'})});
+  socket.on('invite:accept',d=>{const r=rooms.get(String(d&&d.roomId));if(r)enter(socket,r);else socket.emit('room:error',{message:'초대된 방이 이미 닫혔어요'})});
+  socket.on('disconnect',()=>{leave(socket);const p=profiles.get(socket.id);profiles.delete(socket.id);if(p)sendFriendList(p.nick)});
+});
+function innerWidthSafe(){return 360}
+server.listen(PORT,()=>console.log('My Michael World server listening on '+PORT));
