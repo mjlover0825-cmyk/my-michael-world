@@ -32,7 +32,7 @@ function broadcastPlayers(r){
   io.to(r.id).emit('players:update',players);
 }
 function enter(socket,r){
-  if(r.members.size>=20)return socket.emit('room:error',{message:'이 방은 가득 찼어요'});
+  if(r.members.size>=50)return socket.emit('room:error',{message:'이 방은 가득 찼어요 (최대 50명)'});
   leave(socket);r.members.add(socket.id);socket.join(r.id);socketRoom.set(socket.id,r.id);
   const players={};for(const sid of r.members){const p=profiles.get(sid);if(p)players[sid]={...p};}
   socket.emit('room:state',{room:{id:r.id,name:r.name,visibility:r.visibility},players});
@@ -41,7 +41,8 @@ function enter(socket,r){
 app.use(express.static(__dirname));
 app.get('/health',(_,res)=>res.json({ok:true,service:'My Michael World online'}));
 io.on('connection',socket=>{
-  socket.on('profile:set',d=>{const nick=clean(d&&d.nick)||'손님';profiles.set(socket.id,{nick,x:innerWidthSafe(),y:400,moving:false,facing:1});socket.data.nick=nick;sendFriendList(nick)});
+  socket.on('profile:set',d=>{const nick=clean(d&&d.nick)||'손님';const avatarIndex=Number(d&&d.avatarIndex);
+    profiles.set(socket.id,{nick,x:innerWidthSafe(),y:400,moving:false,facing:1,avatarIndex:Number.isInteger(avatarIndex)&&avatarIndex>=0&&avatarIndex<=2?avatarIndex:0});socket.data.nick=nick;sendFriendList(nick)});
   socket.on('rooms:list',()=>socket.emit('room:list',roomList()));
   socket.on('room:create',d=>{
     const visibility=d&&d.visibility==='private'?'private':'public',pin=String(d&&d.pin||'');
@@ -52,6 +53,14 @@ io.on('connection',socket=>{
   });
   socket.on('room:join',d=>{const r=rooms.get(String(d&&d.roomId));if(!r||r.visibility!=='public')return socket.emit('room:error',{message:'서버를 찾을 수 없어요'});enter(socket,r)});
   socket.on('room:join-pin',d=>{const pin=String(d&&d.pin||'');const r=[...rooms.values()].find(x=>x.visibility==='private'&&x.pin===pin);if(!r)return socket.emit('room:error',{message:'해당 PIN의 방이 없어요'});enter(socket,r)});
+  socket.on('player:skin',d=>{
+    const p=profiles.get(socket.id);if(!p)return;
+    const index=Number(d&&d.avatarIndex);
+    if(!Number.isInteger(index)||index<0||index>2)return;
+    p.avatarIndex=index;
+    const rid=socketRoom.get(socket.id),r=rid&&rooms.get(rid);
+    if(r)broadcastPlayers(r);
+  });
   socket.on('player:move',d=>{const p=profiles.get(socket.id);if(!p||!socketRoom.has(socket.id))return;const x=Number(d.x),y=Number(d.y);if(!Number.isFinite(x)||!Number.isFinite(y))return;p.x=Math.max(0,Math.min(10000,x));p.y=Math.max(0,Math.min(10000,y));p.moving=!!d.moving;p.facing=d.facing===-1?-1:1;p.ph=Number(d.ph)||0;p.animTime=Number(d.animTime)||0;const r=rooms.get(socketRoom.get(socket.id));if(r)broadcastPlayers(r)});
   socket.on('friend:add',d=>{const nick=clean(d&&d.nick),me=socket.data.nick;if(!nick||nick===me)return socket.emit('friend:result',{ok:false,error:'다른 닉네임을 입력해 주세요'});if(!db.friends[me])db.friends[me]=[];if(!db.friends[me].includes(nick))db.friends[me].push(nick);if(!db.friends[nick])db.friends[nick]=[];if(!db.friends[nick].includes(me))db.friends[nick].push(me);save();socket.emit('friend:result',{ok:true});sendFriendList(me);sendFriendList(nick)});
   socket.on('friends:get',()=>socket.emit('friends:list',friendsFor(socket.data.nick)));

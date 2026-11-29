@@ -223,11 +223,12 @@ function loadAvatarSprites(){
 loadAvatarSprites();
 function avatarUI(){
   const next=(avatarIndex+1)%AVATARS.length;
-  showModal(`<h2>캐릭터 선택</h2><p>현재: ${AVATARS[avatarIndex].name}</p><button class="pri" onclick="avatarIndex=(avatarIndex+1)%3;avatarUI()">다음 캐릭터</button><p>${AVATARS.map((a,i)=>`<button onclick="avatarIndex=${i};closeModal();toast('${a.name} 선택!')">${a.name}</button>`).join('')}</p>`);
+  showModal(`<h2>캐릭터 선택</h2><p>현재: ${AVATARS[avatarIndex].name}</p><button class="pri" onclick="avatarIndex=(avatarIndex+1)%3;avatarUI()">다음 캐릭터</button><p>${AVATARS.map((a,i)=>`<button onclick="avatarIndex=${i};if(mpSocket&&mpSocket.connected)mpSocket.emit('player:skin',{avatarIndex:${i}});closeModal();toast('${a.name} 선택!')">${a.name}</button>`).join('')}</p>`);
 }
 function playSpecial(){specialStarted=T;specialUntil=T+1.05;}
 function drawAvatar(f,tag){
-  const rows=avatarImgs[avatarIndex]||[];
+  const selectedIndex=Number.isInteger(f.avatarIndex)?f.avatarIndex:avatarIndex;
+  const rows=avatarImgs[selectedIndex]||[];
   const special=specialUntil>T;
   const row=special?3:(f.moving?(runMode?2:1):0);
   const frames=rows[row]||[];
@@ -273,7 +274,7 @@ function frame(ts){
   const hz=horizon();drawBG(hz);stepMe(dt);if(!started)drawMascot();
   const list=[...(started?[{y:me.y,f:()=>drawAvatar(me,G.nick||'')}]:[])].sort((a,b)=>a.y-b.y);
   list.forEach(o=>o.f());
-  if(mpSocket&&mpSocket.connected){for(const p of Object.values(mpPlayers)){if(p.id!==mpSocket.id){drawAvatar({x:p.x,y:p.y,moving:!!p.moving,ph:p.ph||0,animTime:p.animTime||0,facing:p.facing||1},p.nick||'친구')}}}
+  if(mpSocket&&mpSocket.connected){for(const [sid,p] of Object.entries(mpPlayers)){if(sid!==mpSocket.id){drawAvatar({x:p.x,y:p.y,moving:!!p.moving,ph:p.ph||0,animTime:p.animTime||0,facing:p.facing||1,avatarIndex:Number.isInteger(p.avatarIndex)?p.avatarIndex:0},p.nick||'친구')}}}
   drawMS();
   requestAnimationFrame(frame);
 }
@@ -288,7 +289,7 @@ function mpConnect(){
   if(!window.io){toast('온라인 모듈을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');return false}
   if(mpSocket&&mpSocket.connected)return true;
   mpSocket=io(MP_URL,{transports:['websocket','polling'],timeout:7000});
-  mpSocket.on('connect',()=>{mpSocket.emit('profile:set',{nick:G.nick||'손님'});toast('온라인 서버에 연결됐어요')});
+  mpSocket.on('connect',()=>{mpSocket.emit('profile:set',{nick:G.nick||'손님',avatarIndex:avatarIndex});toast('온라인 서버에 연결됐어요')});
   mpSocket.on('connect_error',()=>toast('온라인 서버에 연결할 수 없어요. 서버 주소와 배포 상태를 확인해 주세요.'));
   mpSocket.on('room:state',d=>{mpRoom=d.room;mpPlayers=d.players||{};});
   mpSocket.on('players:update',d=>{mpPlayers=d||{}});
