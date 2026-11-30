@@ -79,3 +79,5 @@ module.exports = function patchNeverland(html) {
   const oldRacePortal=useRanchPortal;
   useRanchPortal=function(){const p=ranchPortalNearby();if(!p){toast('포탈 가까이에서 E 키를 눌러 주세요');return}if(p.id==='race')startRace();else if(p.id==='hide')startHide();else startTag()};
   `+ "  return html;\n};", 'custom mini-game features');
+  return html;
+};
