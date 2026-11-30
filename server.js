@@ -42,6 +42,16 @@ function enter(socket,r){
   socket.emit('room:state',{room:{id:r.id,name:r.name,visibility:r.visibility},players});
   broadcastPlayers(r);emitRooms();
 }
+const patchNeverland = require('./neverland-patch');
+app.get('/', (req, res) => {
+  try {
+    const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+    res.type('html').send(patchNeverland(html));
+  } catch (err) {
+    console.error('Neverland Ranch patch failed:', err);
+    res.sendFile(path.join(__dirname, 'index.html'));
+  }
+});
 app.use(express.static(__dirname));
 app.get('/health',(_,res)=>res.json({ok:true,service:'My Michael World online'}));
 io.on('connection',socket=>{
