@@ -35,17 +35,17 @@ module.exports = function patchNeverland(html) {
     }
   };
   function miniGamesUI(){
-    showModal(`<h2>미니게임 광장</h2>
-      <p>혼자 바로 시작하거나, 직접 방을 만들어 친구들과 대결하세요.</p>
-      <button class="pri" onclick="startRace()">⌨️ 스페이스 연타 배틀</button>
-      <button onclick="startHide()">🙈 숨바꼭질</button><button onclick="startTag()">🏷️ 술래잡기</button>
-      <hr><h3>미니게임 방 만들기</h3>
-      <input id="miniRoomName" maxlength="24" placeholder="방 이름" value="스페이스 연타 대결">
-      <select id="miniRoomGame"><option value="race">스페이스 연타 배틀</option><option value="hide">숨바꼭질</option><option value="tag">술래잡기</option></select>
-      <select id="miniRoomMax"><option value="2">2명</option><option value="4" selected>4명</option><option value="8">8명</option><option value="12">12명</option><option value="50">50명</option></select>
-      <button class="pri" onclick="createMiniRoom()">방 만들기</button>
-      <h3>공개 미니게임 방</h3><div id="miniRoomList">방 목록 불러오는 중...</div>
-      <button onclick="refreshMiniRooms()">새로고침</button>`);
+    showModal('<h2>미니게임 광장</h2>'+
+      '<p>혼자 바로 시작하거나, 직접 방을 만들어 친구들과 대결하세요.</p>'+
+      '<button class="pri" onclick="startRace()">⌨️ 스페이스 연타 배틀</button>'+
+      '<button onclick="startHide()">🙈 숨바꼭질</button><button onclick="startTag()">🏷️ 술래잡기</button>'+
+      '<hr><h3>미니게임 방 만들기</h3>'+
+      '<input id="miniRoomName" maxlength="24" placeholder="방 이름" value="스페이스 연타 대결">'+
+      '<select id="miniRoomGame"><option value="race">스페이스 연타 배틀</option><option value="hide">숨바꼭질</option><option value="tag">술래잡기</option></select>'+
+      '<select id="miniRoomMax"><option value="2">2명</option><option value="4" selected>4명</option><option value="8">8명</option><option value="12">12명</option><option value="50">50명</option></select>'+
+      '<button class="pri" onclick="createMiniRoom()">방 만들기</button>'+
+      '<h3>공개 미니게임 방</h3><div id="miniRoomList">방 목록 불러오는 중...</div>'+
+      '<button onclick="refreshMiniRooms()">새로고침</button>');
     refreshMiniRooms();
   }
   function createMiniRoom(){
