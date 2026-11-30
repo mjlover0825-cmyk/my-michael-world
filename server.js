@@ -16,7 +16,7 @@ if(!db.users)db.users={}; if(!db.weekly)db.weekly={};
 function save(){ fs.writeFileSync(DB, JSON.stringify(db, null, 2)); }
 const rooms = new Map(), profiles = new Map(), socketRoom = new Map();
 const clean = v => String(v || '').trim().slice(0, 10);
-function roomList(){ return [...rooms.values()].filter(r=>r.visibility==='public').map(r=>({id:r.id,name:r.name,count:r.members.size,max:50})); }
+function roomList(){ return [...rooms.values()].filter(r=>r.visibility==='public').map(r=>({id:r.id,name:r.name,count:r.members.size,max:r.maxPlayers||50,kind:r.kind||'world',gameMode:r.gameMode||null})); }
 function emitRooms(){ io.emit('room:list', roomList()); }
 function friendsFor(nick){
   const list = db.friends[nick] || [];
@@ -36,10 +36,10 @@ function enter(socket,r){
   const nick=profiles.get(socket.id)?.nick;
   // 동일 닉네임의 중복 접속 캐릭터는 한 방에 한 개만 표시
   for(const sid of [...r.members]){if(sid!==socket.id&&profiles.get(sid)?.nick===nick){r.members.delete(sid);const oldSocket=io.sockets.sockets.get(sid);if(oldSocket)oldSocket.leave(r.id);socket.to(r.id).emit('player:removed',{id:sid});socketRoom.delete(sid);}}
-  if(r.members.size>=50)return socket.emit('room:error',{message:'이 방은 가득 찼어요 (최대 50명)'});
+  if(r.members.size>=(r.maxPlayers||50))return socket.emit('room:error',{message:'이 방은 가득 찼어요 (최대 '+(r.maxPlayers||50)+'명)'});
   leave(socket);r.members.add(socket.id);socket.join(r.id);socketRoom.set(socket.id,r.id);
   const players={};for(const sid of r.members){const p=profiles.get(sid);if(p)players[sid]={...p};}
-  socket.emit('room:state',{room:{id:r.id,name:r.name,visibility:r.visibility},players});
+  socket.emit('room:state',{room:{id:r.id,name:r.name,visibility:r.visibility,kind:r.kind||'world',gameMode:r.gameMode||null},players});
   broadcastPlayers(r);emitRooms();
 }
 const patchNeverland = require('./neverland-patch');
@@ -65,11 +65,22 @@ io.on('connection',socket=>{
     const visibility=d&&d.visibility==='private'?'private':'public',pin=String(d&&d.pin||'');
     if(visibility==='private'&&!/^\d{4,6}$/.test(pin))return socket.emit('room:error',{message:'PIN 형식이 올바르지 않아요'});
     const id='r_'+Math.random().toString(36).slice(2,10);
-    const r={id,name:visibility==='public'?'공개 서버 '+id.slice(-4):'PIN 서버',visibility,pin:visibility==='private'?pin:null,members:new Set()};
+    const kind=d&&d.kind==='minigame'?'minigame':'world';
+    const gameMode=['race','hide','tag'].includes(d&&d.gameMode)?d.gameMode:null;
+    const maxPlayers=kind==='minigame'?Math.max(2,Math.min(50,Number(d&&d.maxPlayers)||4)):50;
+    const name=kind==='minigame'?String(d&&d.name||'미니게임 방').trim().slice(0,24)||'미니게임 방':(visibility==='public'?'공개 서버 '+id.slice(-4):'PIN 서버');
+    if(kind==='minigame'&&!gameMode)return socket.emit('room:error',{message:'미니게임 종류를 선택해 주세요'});
+    const r={id,name,visibility,pin:visibility==='private'?pin:null,kind,gameMode,maxPlayers,members:new Set()};
     rooms.set(id,r);enter(socket,r);
   });
   socket.on('room:join',d=>{const r=rooms.get(String(d&&d.roomId));if(!r||r.visibility!=='public')return socket.emit('room:error',{message:'서버를 찾을 수 없어요'});enter(socket,r)});
   socket.on('room:join-pin',d=>{const pin=String(d&&d.pin||'');const r=[...rooms.values()].find(x=>x.visibility==='private'&&x.pin===pin);if(!r)return socket.emit('room:error',{message:'해당 PIN의 방이 없어요'});enter(socket,r)});
+  socket.on('race:score',d=>{
+    const rid=socketRoom.get(socket.id),r=rid&&rooms.get(rid),p=profiles.get(socket.id);
+    const score=Math.max(0,Math.min(10000,Math.floor(Number(d&&d.score)||0)));
+    if(!r||!p||r.kind!=='minigame'||r.gameMode!=='race')return;
+    io.to(r.id).emit('race:score',{nick:p.nick,score});
+  });
   socket.on('player:skin',d=>{
     const p=profiles.get(socket.id);if(!p)return;
     const index=Number(d&&d.avatarIndex);
