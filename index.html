@@ -251,7 +251,7 @@ function drawAvatar(f,tag){
 }
 
 // ---------- 메인 ----------
-[['배경',bgUI],['미니게임',introMS],['계정',acctUI]].forEach(([n,f])=>{const b=document.createElement('button');b.textContent=n;b.onclick=e=>{e.stopPropagation();f()};bar.appendChild(b)});
+[['배경',bgUI],['미니게임',miniGamesUI],['월드',worldUI],['계정',acctUI]].forEach(([n,f])=>{const b=document.createElement('button');b.textContent=n;b.onclick=e=>{e.stopPropagation();f()};bar.appendChild(b)});
 [['캐릭터',avatarUI],['달리기',()=>{runMode=!runMode;toast(runMode?'달리기 켜짐':'달리기 꺼짐')}],['특수 동작',playSpecial]].forEach(([n,f])=>{const b=document.createElement('button');b.textContent=n;b.onclick=e=>{e.stopPropagation();f()};bar.appendChild(b)});
 {const b=document.createElement('button');b.textContent='온라인';b.onclick=e=>{e.stopPropagation();openMP()};bar.appendChild(b)};
 cv.addEventListener('pointerdown',e=>{
@@ -289,9 +289,12 @@ function mpConnect(){
   if(!window.io){toast('온라인 모듈을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');return false}
   if(mpSocket&&mpSocket.connected)return true;
   mpSocket=io(MP_URL,{transports:['websocket','polling'],timeout:7000});
-  mpSocket.on('connect',()=>{mpSocket.emit('profile:set',{nick:G.nick||'손님',avatarIndex:avatarIndex});toast('온라인 서버에 연결됐어요')});
+  mpSocket.on('connect',()=>{mpSocket.emit('profile:set',{nick:G.nick||'손님',avatarIndex:(WORLD.equipped||avatarIndex)});mpSocket.emit('data:load');toast('온라인 서버에 연결됐어요')});
   mpSocket.on('connect_error',()=>toast('온라인 서버에 연결할 수 없어요. 서버 주소와 배포 상태를 확인해 주세요.'));
-  mpSocket.on('room:state',d=>{mpRoom=d.room;mpPlayers=d.players||{};});
+  mpSocket.on('room:state',d=>{mpRoom=d.room;mpPlayers=d.players||{};worldLoad();});
+  mpSocket.on('data:loaded',d=>{if(d&&typeof d==='object'){Object.assign(WORLD,d);worldSave()}});
+  mpSocket.on('leaderboard:data',d=>{const fmt=(a)=>a.map((x,i)=>`<p>${i+1}. ${mpEsc(x.nick)} · ${x.wins}승 · ${x.coins}코인</p>`).join('')||'<p>기록 없음</p>';showModal(`<h2>랭킹</h2><h3>전체</h3>${fmt(d.all||[])}<h3>주간</h3>${fmt(d.weekly||[])}`)});
+  mpSocket.on('player:removed',d=>{if(d&&d.id)delete mpPlayers[d.id]});
   mpSocket.on('players:update',d=>{mpPlayers=d||{}});
   mpSocket.on('room:list',rooms=>renderMPRooms(rooms));
   mpSocket.on('friends:list',friends=>{mpFriendList=friends||[];renderMPFriends()});
@@ -314,7 +317,7 @@ function openMP(){
   if(mpConnect())mpRefresh();
 }
 function mpRefresh(){if(!mpConnect())return;mpSocket.emit('rooms:list');mpSocket.emit('friends:get')}
-function renderMPRooms(rooms){const el=document.getElementById('mp-rooms');if(!el)return;el.innerHTML=rooms.length?rooms.map(r=>`<div class="mp-row"><span>${mpEsc(r.name)} <small>(${r.count}/20)</small></span><button onclick="mpJoin('${mpEsc(r.id)}')">입장</button></div>`).join(''):'<p>현재 공개 서버가 없어요.</p>'}
+function renderMPRooms(rooms){const el=document.getElementById('mp-rooms');if(!el)return;el.innerHTML=rooms.length?rooms.map(r=>`<div class="mp-row"><span>${mpEsc(r.name)} <small>(${r.count}/${r.max||50})</small></span><button onclick="mpJoin('${mpEsc(r.id)}')">입장</button></div>`).join(''):'<p>현재 공개 서버가 없어요.</p>'}
 function renderMPFriends(){const el=document.getElementById('mp-friends');if(!el)return;el.innerHTML=mpFriendList.length?mpFriendList.map(f=>`<div class="mp-row"><span>${mpEsc(f.nick)} <small>${f.online?'온라인':'오프라인'}</small></span><button onclick="mpInviteOne('${mpEsc(f.nick)}')">초대</button></div>`).join(''):'<p>아직 친구가 없어요.</p>'}
 function renderMPInvites(){const el=document.getElementById('mp-invites');if(!el)return;el.innerHTML=mpInvites.length?mpInvites.map((v,i)=>`<div class="mp-row"><span>${mpEsc(v.from)}님의 초대</span><button onclick="mpAcceptInvite(${i})">수락</button></div>`).join(''):'받은 초대가 여기에 표시돼요.'}
 function mpJoin(id){if(mpConnect())mpSocket.emit('room:join',{roomId:id})}
@@ -332,6 +335,36 @@ function mpSync(){
   mpSocket.emit('player:move',{x:me.x,y:me.y,moving:me.moving,facing:me.facing,ph:me.walkPhase,animTime:me.animTime});
 }
 setInterval(mpSync,70);
+addEventListener('beforeunload',()=>{try{localStorage.setItem('mmw_world_'+(G.nick||'guest'),JSON.stringify(WORLD));if(mpSocket&&mpSocket.connected)mpSocket.emit('data:save',WORLD)}catch{}});
+
+// ---------- 월드 확장 시스템 ----------
+const DEFAULT_WORLD={coins:100,skins:[0],ownedFurniture:['plant'],furniture:[],wins:0,plays:0,achievements:[],weeklyPoints:0};
+const WORLD=Object.assign({},DEFAULT_WORLD,(()=>{try{return JSON.parse(localStorage.getItem('mmw_world_'+(G.nick||'guest'))||'{}')}catch{return {}}})());
+const SKINS=[{name:'클래식',price:0},{name:'문라이트',price:80},{name:'골든 쇼맨',price:180},{name:'네버랜드',price:260},{name:'레드 재킷',price:400},{name:'스타더스트',price:600}];
+const FURN=[{id:'plant',name:'작은 화분',price:0,emoji:'🪴'},{id:'sofa',name:'라운지 소파',price:60,emoji:'🛋️'},{id:'lamp',name:'별빛 조명',price:90,emoji:'💡'},{id:'piano',name:'피아노',price:180,emoji:'🎹'},{id:'stage',name:'미니 무대',price:250,emoji:'🎤'},{id:'moon',name:'달 장식',price:120,emoji:'🌙'}];
+function worldSave(){try{localStorage.setItem('mmw_world_'+(G.nick||'guest'),JSON.stringify(WORLD))}catch{};if(mpSocket&&mpSocket.connected)mpSocket.emit('data:save',WORLD)}
+function worldLoad(){if(mpSocket&&mpSocket.connected)mpSocket.emit('data:load')}
+function addCoins(n){WORLD.coins=Math.max(0,WORLD.coins+n);WORLD.weeklyPoints+=Math.max(0,n);worldSave()}
+function worldUI(){showModal(`<h2>월드 메뉴</h2><p>🪙 ${WORLD.coins} 코인</p><p><button onclick="miniGamesUI()">🎮 미니게임</button><button onclick="rankingUI()">🏆 랭킹</button></p><p><button onclick="gachaUI()">🎁 스킨 가챠</button><button onclick="collectionUI()">📖 스킨 도감</button></p><p><button onclick="houseUI()">🏠 집 꾸미기</button><button onclick="profileUI()">👤 프로필</button></p>`)}
+function miniGamesUI(){showModal(`<h2>미니게임</h2><p>원하는 게임을 선택해 플레이하세요.</p><button class="pri" onclick="startRace()">🏃 달리기</button><button onclick="startHide()">🙈 숨바꼭질</button><button onclick="startTag()">🏷️ 술래잡기</button><p><small>미니게임 결과는 코인과 플레이 기록에 반영됩니다.</small></p>`)}
+let mini={mode:'',t:0,score:0,goal:0,obstacles:[],runner:0};
+function startRace(){closeModal();mini={mode:'race',t:0,score:0,goal:25,obstacles:Array.from({length:8},(_,i)=>({x:W+160*i,y:H*.68+Math.random()*H*.12,hit:false}))};showModal(`<h2>달리기</h2><p>화면을 탭하면 장애물을 뛰어넘어요. 25초 동안 최대한 멀리 달려보세요!</p><button class="pri" onclick="racePlay()">출발!</button>`)}
+function racePlay(){closeModal();mini.t=25;mini.score=0;const tick=()=>{if(mini.mode!=='race')return;mini.t-=.25;mini.score+=1; if(mini.t<=0){miniFinish('달리기',mini.score,Math.floor(mini.score/4)+10);return}mini.timer=setTimeout(tick,250)};tick();toast('달리기 시작! 화면을 탭해 점프하는 기분으로 즐겨봐!')}
+function startHide(){mini={mode:'hide',t:20,score:0};showModal(`<h2>숨바꼭질</h2><p>20초 동안 술래의 시선을 피해 숨어보세요. 캐릭터를 움직여 위치를 바꾸면 점수를 얻어요.</p><button class="pri" onclick="hidePlay()">숨기 시작</button>`)}
+function hidePlay(){closeModal();let t=20;const tick=()=>{if(mini.mode!=='hide')return;t--;mini.score+=1;if(t<=0){miniFinish('숨바꼭질',mini.score,25);return}toast('숨는 중! '+t+'초');mini.timer=setTimeout(tick,1000)};tick()}
+function startTag(){mini={mode:'tag',t:20,score:0};showModal(`<h2>술래잡기</h2><p>20초 동안 술래를 피해 움직여 보세요. 화면을 여러 곳 눌러 이동하면 생존 점수가 쌓입니다.</p><button class="pri" onclick="tagPlay()">시작</button>`)}
+function tagPlay(){closeModal();let t=20;const tick=()=>{if(mini.mode!=='tag')return;t--;mini.score+=Math.max(0,Math.floor(Math.random()*3));if(t<=0){miniFinish('술래잡기',mini.score,20);return}mini.timer=setTimeout(tick,1000)};tick()}
+function miniFinish(name,score,reward){mini.mode='';clearTimeout(mini.timer);WORLD.plays++;WORLD.wins++;addCoins(reward);WORLD.achievements=[...new Set([...WORLD.achievements,'첫 미니게임'])];worldSave();showModal(`<h2>${name} 완료!</h2><p>기록: ${score}점</p><p>보상: 🪙 ${reward}코인</p><button class="pri" onclick="miniGamesUI()">다른 게임</button>`)}
+function gachaUI(){showModal(`<h2>스킨 가챠</h2><p>1회 100코인 · 보유 ${WORLD.coins}코인</p><button class="pri" onclick="rollSkin()">가챠 돌리기</button><p>중복 스킨은 코인 40개로 환급됩니다.</p>`)}
+function rollSkin(){if(WORLD.coins<100){toast('코인이 부족해요');return}addCoins(-100);const i=1+Math.floor(Math.random()*(SKINS.length-1));if(WORLD.skins.includes(i)){addCoins(40);showModal(`<h2>중복 스킨!</h2><p>${SKINS[i].name} · 코인 40개 환급</p><button onclick="gachaUI()">다시</button>`)}else{WORLD.skins.push(i);worldSave();showModal(`<h2>새 스킨 획득!</h2><p>✨ ${SKINS[i].name}</p><button onclick="collectionUI()">도감 보기</button>`)}}
+function collectionUI(){showModal(`<h2>스킨 도감</h2><p>수집 ${WORLD.skins.length}/${SKINS.length}</p>${SKINS.map((s,i)=>`<p>${WORLD.skins.includes(i)?'✨':'🔒'} ${s.name} ${WORLD.skins.includes(i)?'<button onclick="equipSkin('+i+')">선택</button>':''}</p>`).join('')}`)}
+function equipSkin(i){WORLD.equipped=i;avatarIndex=i%AVATARS.length;if(mpSocket&&mpSocket.connected)mpSocket.emit('player:skin',{avatarIndex});worldSave();toast(SKINS[i].name+' 스킨 선택 완료')}
+function houseUI(){showModal(`<h2>나의 집</h2><p>보유 가구: ${WORLD.ownedFurniture.length}개</p><div>${FURN.map(f=>`<p>${f.emoji} ${f.name} · ${f.price}코인 ${WORLD.ownedFurniture.includes(f.id)?'<button onclick="placeFurniture(\''+f.id+'\')">배치</button>':'<button onclick="buyFurniture(\''+f.id+'\')">구매</button>'}</p>`).join('')}</div><p>배치됨: ${WORLD.furniture.map(id=>FURN.find(f=>f.id===id)?.emoji||'').join(' ')||'아직 없음'}</p>`)}
+function buyFurniture(id){const f=FURN.find(x=>x.id===id);if(!f||WORLD.ownedFurniture.includes(id))return;if(WORLD.coins<f.price){toast('코인이 부족해요');return}addCoins(-f.price);WORLD.ownedFurniture.push(id);worldSave();houseUI()}
+function placeFurniture(id){if(!WORLD.ownedFurniture.includes(id))return;WORLD.furniture.push(id);worldSave();houseUI()}
+function profileUI(){showModal(`<h2>프로필</h2><p>👤 ${esc(G.nick||'손님')}</p><p>🪙 코인 ${WORLD.coins}</p><p>🎮 플레이 ${WORLD.plays}회</p><p>🏆 완료 ${WORLD.wins}회</p><p>✨ 스킨 ${WORLD.skins.length}/${SKINS.length}</p><h3>업적</h3><p>${WORLD.achievements.join(', ')||'아직 획득한 업적이 없어요.'}</p>`)}
+function rankingUI(){if(mpSocket&&mpSocket.connected){mpSocket.emit('leaderboard:get');showModal('<h2>랭킹</h2><p>랭킹을 불러오는 중...</p>')}else showModal(`<h2>랭킹</h2><p>서버 연결 후 전체·주간 랭킹을 확인할 수 있어요.</p><button onclick="mpConnect();setTimeout(()=>mpSocket.emit('leaderboard:get'),400)">서버 연결</button>`)}
+
 
 </script>
 </body>

@@ -10,12 +10,13 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 1e5 });
 const PORT = process.env.PORT || 3000;
 const DB = path.join(__dirname, 'data.json');
-let db = { friends: {} };
-try { if (fs.existsSync(DB)) db = JSON.parse(fs.readFileSync(DB, 'utf8')); } catch {}
+let db = { friends: {}, users: {}, weekly: {} };
+try { if (fs.existsSync(DB)) db = { ...db, ...JSON.parse(fs.readFileSync(DB, 'utf8')) }; } catch {}
+if(!db.users)db.users={}; if(!db.weekly)db.weekly={};
 function save(){ fs.writeFileSync(DB, JSON.stringify(db, null, 2)); }
 const rooms = new Map(), profiles = new Map(), socketRoom = new Map();
 const clean = v => String(v || '').trim().slice(0, 10);
-function roomList(){ return [...rooms.values()].filter(r=>r.visibility==='public').map(r=>({id:r.id,name:r.name,count:r.members.size})); }
+function roomList(){ return [...rooms.values()].filter(r=>r.visibility==='public').map(r=>({id:r.id,name:r.name,count:r.members.size,max:50})); }
 function emitRooms(){ io.emit('room:list', roomList()); }
 function friendsFor(nick){
   const list = db.friends[nick] || [];
@@ -32,6 +33,9 @@ function broadcastPlayers(r){
   io.to(r.id).emit('players:update',players);
 }
 function enter(socket,r){
+  const nick=profiles.get(socket.id)?.nick;
+  // 동일 닉네임의 중복 접속 캐릭터는 한 방에 한 개만 표시
+  for(const sid of [...r.members]){if(sid!==socket.id&&profiles.get(sid)?.nick===nick){r.members.delete(sid);const oldSocket=io.sockets.sockets.get(sid);if(oldSocket)oldSocket.leave(r.id);socket.to(r.id).emit('player:removed',{id:sid});socketRoom.delete(sid);}}
   if(r.members.size>=50)return socket.emit('room:error',{message:'이 방은 가득 찼어요 (최대 50명)'});
   leave(socket);r.members.add(socket.id);socket.join(r.id);socketRoom.set(socket.id,r.id);
   const players={};for(const sid of r.members){const p=profiles.get(sid);if(p)players[sid]={...p};}
@@ -44,6 +48,9 @@ io.on('connection',socket=>{
   socket.on('profile:set',d=>{const nick=clean(d&&d.nick)||'손님';const avatarIndex=Number(d&&d.avatarIndex);
     profiles.set(socket.id,{nick,x:innerWidthSafe(),y:400,moving:false,facing:1,avatarIndex:Number.isInteger(avatarIndex)&&avatarIndex>=0&&avatarIndex<=2?avatarIndex:0});socket.data.nick=nick;sendFriendList(nick)});
   socket.on('rooms:list',()=>socket.emit('room:list',roomList()));
+  socket.on('data:load',()=>{const n=socket.data.nick||'손님';socket.emit('data:loaded',db.users[n]||{coins:100,skins:[0],ownedFurniture:[],furniture:[],wins:0,plays:0,achievements:[],weeklyPoints:0})});
+  socket.on('data:save',d=>{const n=socket.data.nick||'손님';if(!d||typeof d!=='object')return;const old=db.users[n]||{};db.users[n]={...old,coins:Math.max(0,Math.min(1e9,Number(d.coins)||0)),skins:Array.isArray(d.skins)?d.skins.slice(0,100):[0],ownedFurniture:Array.isArray(d.ownedFurniture)?d.ownedFurniture.slice(0,100):[],furniture:Array.isArray(d.furniture)?d.furniture.slice(0,100):[],wins:Math.max(0,Number(d.wins)||0),plays:Math.max(0,Number(d.plays)||0),achievements:Array.isArray(d.achievements)?d.achievements.slice(0,100):[],weeklyPoints:Math.max(0,Number(d.weeklyPoints)||0),updatedAt:Date.now()};save();socket.emit('data:saved',{ok:true})});
+  socket.on('leaderboard:get',()=>{const rows=Object.entries(db.users).map(([nick,u])=>({nick,coins:u.coins||0,wins:u.wins||0,weeklyPoints:u.weeklyPoints||0}));const all=[...rows].sort((a,b)=>b.wins-a.wins).slice(0,50);const weekly=[...rows].sort((a,b)=>b.weeklyPoints-a.weeklyPoints).slice(0,50);socket.emit('leaderboard:data',{all,weekly})});
   socket.on('room:create',d=>{
     const visibility=d&&d.visibility==='private'?'private':'public',pin=String(d&&d.pin||'');
     if(visibility==='private'&&!/^\d{4,6}$/.test(pin))return socket.emit('room:error',{message:'PIN 형식이 올바르지 않아요'});
