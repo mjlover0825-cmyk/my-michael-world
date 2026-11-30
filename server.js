@@ -89,12 +89,35 @@ io.on('connection',socket=>{
     const rid=socketRoom.get(socket.id),r=rid&&rooms.get(rid);
     if(r)broadcastPlayers(r);
   });
-  socket.on('player:move',d=>{const p=profiles.get(socket.id);if(!p||!socketRoom.has(socket.id))return;const x=Number(d.x),y=Number(d.y);if(!Number.isFinite(x)||!Number.isFinite(y))return;p.x=Math.max(0,Math.min(10000,x));p.y=Math.max(0,Math.min(10000,y));p.moving=!!d.moving;p.facing=d.facing===-1?-1:1;p.ph=Number(d.ph)||0;p.animTime=Number(d.animTime)||0;const r=rooms.get(socketRoom.get(socket.id));if(r)broadcastPlayers(r)});
+  socket.on('player:move',d=>{const p=profiles.get(socket.id);if(!p||!socketRoom.has(socket.id))return;if(p.emotingUntil&&p.emotingUntil>Date.now()){p.moving=false;return;}p.emotingUntil=0;const x=Number(d.x),y=Number(d.y);if(!Number.isFinite(x)||!Number.isFinite(y))return;p.x=Math.max(0,Math.min(10000,x));p.y=Math.max(0,Math.min(10000,y));p.moving=!!d.moving;p.facing=d.facing===-1?-1:1;p.ph=Number(d.ph)||0;p.animTime=Number(d.animTime)||0;const r=rooms.get(socketRoom.get(socket.id));if(r)broadcastPlayers(r)});
   socket.on('friend:add',d=>{const nick=clean(d&&d.nick),me=socket.data.nick;if(!nick||nick===me)return socket.emit('friend:result',{ok:false,error:'다른 닉네임을 입력해 주세요'});if(!db.friends[me])db.friends[me]=[];if(!db.friends[me].includes(nick))db.friends[me].push(nick);if(!db.friends[nick])db.friends[nick]=[];if(!db.friends[nick].includes(me))db.friends[nick].push(me);save();socket.emit('friend:result',{ok:true});sendFriendList(me);sendFriendList(nick)});
   socket.on('friends:get',()=>socket.emit('friends:list',friendsFor(socket.data.nick)));
   socket.on('friend:invite',d=>{const target=clean(d&&d.nick),rid=socketRoom.get(socket.id);if(!rid)return;const targetEntry=[...profiles.entries()].find(([,p])=>p.nick===target);if(!targetEntry)return socket.emit('invite:sent',{ok:false,error:'친구가 온라인이 아니에요'});io.to(targetEntry[0]).emit('invite:received',{from:socket.data.nick,roomId:rid});socket.emit('invite:sent',{ok:true})});
   socket.on('friends:invite-room',()=>{const rid=socketRoom.get(socket.id);if(!rid)return;let count=0;for(const n of (db.friends[socket.data.nick]||[])){const entry=[...profiles.entries()].find(([,p])=>p.nick===n);if(entry){io.to(entry[0]).emit('invite:received',{from:socket.data.nick,roomId:rid});count++}}socket.emit('invite:sent',{ok:count>0,error:'온라인 친구가 없어요'})});
   socket.on('invite:accept',d=>{const r=rooms.get(String(d&&d.roomId));if(r)enter(socket,r);else socket.emit('room:error',{message:'초대된 방이 이미 닫혔어요'})});
+  // Room chat: validate and relay messages only to players in the sender's room.
+  socket.on('chat:send',d=>{
+    const rid=socketRoom.get(socket.id),p=profiles.get(socket.id);
+    if(!rid||!p||!d||typeof d.text!=='string')return;
+    const message=d.text.replace(/[\\u0000-\\u001f\\u007f]/g,' ').trim().slice(0,180);
+    if(!message)return;
+    io.to(rid).emit('chat:message',{nick:p.nick,text:message,at:Date.now()});
+  });
+  // Emotes temporarily lock only the sender's movement; other players remain unaffected.
+  socket.on('player:emote',d=>{
+    const p=profiles.get(socket.id);if(!p)return;
+    const duration=Math.max(500,Math.min(5000,Number(d&&d.duration)||1800));
+    p.emotingUntil=Date.now()+duration;p.moving=false;
+    const rid=socketRoom.get(socket.id),r=rid&&rooms.get(rid);
+    if(r)broadcastPlayers(r);
+    setTimeout(()=>{
+      const current=profiles.get(socket.id);
+      if(!current||current!==p||current.emotingUntil>Date.now())return;
+      current.emotingUntil=0;
+      const roomId=socketRoom.get(socket.id),room=roomId&&rooms.get(roomId);
+      if(room)broadcastPlayers(room);
+    },duration+20);
+  });
   socket.on('disconnect',()=>{leave(socket);const p=profiles.get(socket.id);profiles.delete(socket.id);if(p)sendFriendList(p.nick)});
 });
 function innerWidthSafe(){return 360}
