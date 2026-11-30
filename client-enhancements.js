@@ -154,7 +154,7 @@ module.exports = function enhanceClient(html) {
   }, 500);
 })();
 `;
-  const tags = [...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script>/gi)];
+  const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   const inline = tags.filter(m => !/\\bsrc\\s*=/.test(m[1] || ''));
   if (!inline.length) throw new Error('Could not find an inline game script for client enhancements');
   const target = inline[inline.length - 1];
