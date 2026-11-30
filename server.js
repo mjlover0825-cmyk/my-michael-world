@@ -43,10 +43,11 @@ function enter(socket,r){
   broadcastPlayers(r);emitRooms();
 }
 const patchNeverland = require('./neverland-patch');
+const enhanceClient = require('./client-enhancements');
 app.get('/', (req, res) => {
   try {
     const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-    res.type('html').send(patchNeverland(html));
+    res.type('html').send(enhanceClient(patchNeverland(html)));
   } catch (err) {
     console.error('Neverland Ranch patch failed:', err);
     res.sendFile(path.join(__dirname, 'index.html'));
