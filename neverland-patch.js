@@ -10,5 +10,72 @@ module.exports = function patchNeverland(html) {
   html=once(html, 'function startHide(){mini=', "function startHide(){miniScene='hide';mini=", 'hide');
   html=once(html, 'function startTag(){mini=', "function startTag(){miniScene='tag';mini=", 'tag');
   html=once(html, "function miniFinish(name,score,reward){mini.mode='';clearTimeout(mini.timer);", "function miniFinish(name,score,reward){mini.mode='';miniScene='';if(RANCH.active){me.x=3000;me.y=2240;me.tx=me.ty=null;}clearTimeout(mini.timer);", 'finish');
-  return html;
-};
+
+  // ---------- SPACE MASH BATTLE + CUSTOM MINI ROOMS ----------
+  html=once(html, "  return html;\n};", `
+  let mash={active:false,left:0,count:0,results:{},timer:null};
+  function startRace(){
+    miniScene='race';closeModal();mash={active:true,left:15,count:0,results:{},timer:null};
+    toast('15초 동안 스페이스바를 최대한 빠르게 연타하세요!');
+    mash.timer=setInterval(()=>{if(!mash.active)return;mash.left=Math.max(0,mash.left-.1);if(mash.left<=0){mash.active=false;clearInterval(mash.timer);if(mpSocket&&mpSocket.connected)mpSocket.emit('race:score',{score:mash.count});toast('연타 종료! 내 기록: '+mash.count+'회');}},100);
+  }
+  addEventListener('keydown',e=>{
+    if(!mash.active||e.code!=='Space'||e.repeat)return;
+    e.preventDefault();mash.count++;
+  });
+  const oldDrawMiniScene=drawMiniScene;
+  drawMiniScene=function(){
+    oldDrawMiniScene();
+    if(miniScene==='race'&&mash.active){
+      ctx.fillStyle='rgba(12,20,32,.82)';ctx.fillRect(W*.2,H*.27,W*.6,H*.35);
+      ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold 25px system-ui';ctx.fillText('SPACE MASH BATTLE',W/2,H*.34);
+      ctx.font='bold 56px system-ui';ctx.fillText(mash.count+'회',W/2,H*.47);
+      ctx.font='bold 23px system-ui';ctx.fillText('남은 시간 '+mash.left.toFixed(1)+'초',W/2,H*.55);
+      ctx.font='17px system-ui';ctx.fillText('스페이스바를 연타하세요!',W/2,H*.59);
+    }
+  };
+  function miniGamesUI(){
+    showModal(`<h2>미니게임 광장</h2>
+      <p>혼자 바로 시작하거나, 직접 방을 만들어 친구들과 대결하세요.</p>
+      <button class="pri" onclick="startRace()">⌨️ 스페이스 연타 배틀</button>
+      <button onclick="startHide()">🙈 숨바꼭질</button><button onclick="startTag()">🏷️ 술래잡기</button>
+      <hr><h3>미니게임 방 만들기</h3>
+      <input id="miniRoomName" maxlength="24" placeholder="방 이름" value="스페이스 연타 대결">
+      <select id="miniRoomGame"><option value="race">스페이스 연타 배틀</option><option value="hide">숨바꼭질</option><option value="tag">술래잡기</option></select>
+      <select id="miniRoomMax"><option value="2">2명</option><option value="4" selected>4명</option><option value="8">8명</option><option value="12">12명</option><option value="50">50명</option></select>
+      <button class="pri" onclick="createMiniRoom()">방 만들기</button>
+      <h3>공개 미니게임 방</h3><div id="miniRoomList">방 목록 불러오는 중...</div>
+      <button onclick="refreshMiniRooms()">새로고침</button>`);
+    refreshMiniRooms();
+  }
+  function createMiniRoom(){
+    if(!mpSocket||!mpSocket.connected)return toast('온라인 서버에 먼저 접속해 주세요');
+    const name=(document.getElementById('miniRoomName')?.value||'미니게임 방').trim().slice(0,24);
+    const gameMode=document.getElementById('miniRoomGame')?.value||'race';
+    const maxPlayers=Number(document.getElementById('miniRoomMax')?.value||4);
+    mpSocket.emit('room:create',{visibility:'public',kind:'minigame',name,gameMode,maxPlayers});
+    closeModal();
+  }
+  let miniRoomCache=[];
+  function refreshMiniRooms(){
+    if(!mpSocket||!mpSocket.connected){const el=document.getElementById('miniRoomList');if(el)el.textContent='온라인 서버에 접속해 주세요.';return}
+    mpSocket.emit('rooms:list');
+  }
+  function renderMiniRooms(rows){
+    miniRoomCache=(rows||[]).filter(r=>r.kind==='minigame');
+    const el=document.getElementById('miniRoomList');if(!el)return;
+    if(!miniRoomCache.length){el.innerHTML='<p>현재 공개 미니게임 방이 없어요.</p>';return}
+    el.innerHTML=miniRoomCache.map((r,i)=>'<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin:7px 0;padding:8px;background:#252b39;border-radius:9px"><span>'+String(r.name).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+' · '+({race:'연타 배틀',hide:'숨바꼭질',tag:'술래잡기'}[r.gameMode]||'미니게임')+' · '+r.count+'/'+r.max+'</span><button onclick="joinMiniRoom('+i+')">참가</button></div>').join('');
+  }
+  function joinMiniRoom(i){
+    const r=miniRoomCache[i];if(!r||!mpSocket)return;
+    mpSocket.emit('room:join',{roomId:r.id});closeModal();
+    setTimeout(()=>{if(r.gameMode==='race')startRace();else if(r.gameMode==='hide')startHide();else startTag()},350);
+  }
+  if(mpSocket){
+    mpSocket.on('room:list',renderMiniRooms);
+    mpSocket.on('race:score',d=>{if(d&&d.nick)toast(d.nick+': '+d.score+'회')});
+  }
+  const oldRacePortal=useRanchPortal;
+  useRanchPortal=function(){const p=ranchPortalNearby();if(!p){toast('포탈 가까이에서 E 키를 눌러 주세요');return}if(p.id==='race')startRace();else if(p.id==='hide')startHide();else startTag()};
+  `+ "  return html;\n};", 'custom mini-game features');
